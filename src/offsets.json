@@ -61,7 +61,7 @@
     "enable": true,
     "enableLife": true,
     "enableMana": true,
-    "lifeThreshold": 70,
+    "lifeThreshold": 40,
     "panicLifeThreshold": 20,
     "lifeDelayMs": 600,
     "manaThreshold": 40,
