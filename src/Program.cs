@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
+using System.Runtime.InteropServices;
 
 using Nefarius.ViGEm.Client;
 using Nefarius.ViGEm.Client.Targets;
@@ -202,8 +203,30 @@ public static class Input
         catch { _vgPad = null; }
         return _vgPad != null;
     }
+    // PadBridge (Z:\Hermes\data\repos\PadBridge) owns the virtual pad as XInput slot 0 and mirrors
+    // the physical controller into it; it accepts <Button> <holdMs> on 127.0.0.1:47911.
+    public static bool BridgePress(string name, int holdMs)
+    {
+        try
+        {
+            using (var cli = new System.Net.Sockets.TcpClient())
+            {
+                var ar = cli.BeginConnect("127.0.0.1", 47911, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(120) || !cli.Connected) return false;
+                cli.EndConnect(ar);
+                var payload = System.Text.Encoding.ASCII.GetBytes(name + " " + holdMs + "\n");
+                var ns = cli.GetStream();
+                ns.Write(payload, 0, payload.Length);
+                ns.Flush();
+                Thread.Sleep(holdMs + 20);
+                return true;
+            }
+        }
+        catch { return false; }
+    }
     public static void PressPad(string name, int holdMs = 30)
     {
+        if (BridgePress(name, holdMs)) return;
         if (!PadReady()) return;
         Xbox360Button btn = Xbox360Button.Right;
         foreach (var f in typeof(Xbox360Button).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
@@ -248,6 +271,23 @@ public static class Input
 
     public static int Pulses = 1;   // >1: rapid repeats (auto input-method switching ON: 1st press switches gamepad->KBM, next presses hit the bind)
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct INPUTX { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUTX[] inputs, int size);
+
+    static void SendScan(ushort scan, bool up)
+    {
+        var inp = new INPUTX[1];
+        inp[0].type = 1; // INPUT_KEYBOARD
+        inp[0].ki.wVk = 0; inp[0].ki.wScan = scan;
+        inp[0].ki.dwFlags = 0x0008 | (up ? 0x0002u : 0u); // SCANCODE | KEYUP
+        SendInput(1, inp, Marshal.SizeOf(typeof(INPUTX)));
+    }
+
     public static void Press(byte vk)
     {
         // Focused: real key event (the game ignores posted messages while it has focus).
@@ -260,9 +300,9 @@ public static class Input
             int n = Pulses < 1 ? 1 : Pulses;
             for (int i = 0; i < n; i++)
             {
-                keybd_event(vk, sc, 0, UIntPtr.Zero);
+                SendScan(sc, false);
                 Thread.Sleep(15);
-                keybd_event(vk, sc, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                SendScan(sc, true);
                 if (i + 1 < n) Thread.Sleep(25);
             }
         }

@@ -23,6 +23,7 @@ It was built from the offsets and method of the GameHelper2 community project (s
 | Danger radar | Walks the awake-entities map and prints monsters in range with the nearest one and distance |
 | Loot alert | Prints ground item (WorldItem) paths once each — e.g. currency drops |
 | Session log | Appends `HH:mm:ss area=... id=... act=... lvl=... xp=...` on area / level change to `session.log` |
+| Controller mode | Virtual Xbox 360 pad (ViGEm) via `PadBridge` (`bridge/`): `run-controller.cmd` starts the bridge + flask loop, mirrors your physical controller into XInput slot 0 and injects the flask button (`LeftShoulder` = L1) — see [Controller mode](#controller-gamepad-mode--step-by-step) |
 
 ## Requirements
 
@@ -54,6 +55,33 @@ Path2Flask.exe logout    # one-shot: kill the game's TCP connections right now (
 
 Start it **after** the game is in an area. Keep the game window focused — the program brings it to the foreground before each key press and falls back to `PostMessage` if focus is lost. `Ctrl+C` stops it.
 
+### Controller (gamepad) mode — step by step
+
+PoE2 in controller mode only reads **XInput slot 0** for input; a second pad (like a helper's virtual pad) lands in slot 1 and is ignored. `PadBridge` solves that: it keeps one ViGEm pad as slot 0, mirrors your physical controller into it, and the flask press merges into the same pad.
+
+1. **Install the ViGEmBus driver** (needed for any ViGEmClient pad) — `ViGEmBus_Setup` from [DVRGA/ViGEmBus](https://github.com/DVRGA/ViGEmBus) (or upstream `nefarius/ViGEmBus` 1.22.0).
+2. **Disable Steam Input for PoE 2** — Steam → Library → Path of Exile 2 → ⚙ Properties → **Controller** → *Steam Input: Disabled*. Start the game once with your controller connected so it switches to gamepad mode (`user_input_mode=gamepad` in `poe2_production_Config.ini`).
+3. **Turn your controller OFF** (Windows frees XInput slot 0).
+4. Run **`run-controller.cmd`** (repo root). It:
+   - starts `bridge\bin\Release\net8.0\PadBridge.exe` → a virtual **Xbox 360 pad** appears as **XInput slot 0**,
+   - prompts you to **turn your controller back ON** → it becomes slot 1 and PadBridge mirrors its sticks / triggers / buttons into slot 0 every ~7 ms,
+   - then starts `Path2Flask.exe run`.
+5. Play normally. When HP% drops below `lifeThreshold`, Path2Flask takes the gamepad branch (`inputMode=auto` reads `user_input_mode`), resolves the button from `gpBindings` (`LeftShoulder` = L1 for slot 0, `Right` for slot 1), and sends `LeftShoulder <ms>` to the bridge on **127.0.0.1:47911**. The bridge sets that button on the slot-0 pad → the game uses your flask.
+
+Manual pieces:
+
+```
+bridge\bin\Release\net8.0\PadBridge.exe          # must start with controller OFF
+bridge\bin\Release\net8.0\PadBridge.exe probe    # list XInput slots
+src\bin\Release\net8.0\Path2Flask.exe probe      # HP / flasks / area (read-only)
+src\bin\Release\net8.0\Path2Flask.exe run        # the loop (use it when PadBridge is already up)
+```
+
+Notes:
+- Start order matters. If PadBridge is started while the controller is already on, the virtual pad gets slot 1 and PoE2 ignores it — restart the bridge with the controller off.
+- Keep `inputMode` = `auto` (default). Setting it to `kbm` sends keyboard keys instead of pad buttons (the flasks are bound to `F9`/`F10` in the KB layout, `use_flask_in_slot1/2` in the game config).
+- `run-controller.cmd` is idempotent: if PadBridge is already running it skips the start and just launches the flask loop.
+
 ### Configuration — `offsets.json`
 
 All settings live in the `settings` block (`enable` is the master switch):
@@ -76,6 +104,9 @@ All settings live in the `settings` block (`enable` is the master switch):
 | `lootAlert` | true | WorldItem drop lines |
 | `sessionLog` | true | write `session.log` on area/level change |
 | `lifeKeyVk` / `manaKeyVk` | 49 / 50 | fallback keys ('1' / '2'); real presses use `0x31 + flask slot` |
+| `inputMode` | `auto` | `auto` = follow the game's `user_input_mode` (`gamepad` → pad presses, otherwise keys); `gamepad` / `kbm` forces a path |
+| `gpBindings` | `LeftShoulder`, `Right` | Xbox 360 button name per flask slot (slot 0 / slot 1) for controller mode |
+| `pressPulses` | 3 | how many key repeats per press (helps auto input-method switching) |
 
 The `offsets` block holds the 1.0 field offsets (see `docs/OFFSETS.md`); the `patterns` block holds the AOB patterns used to find the game state slot.
 
